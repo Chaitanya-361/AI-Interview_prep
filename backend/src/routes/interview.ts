@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { authenticateToken, type AuthenticatedRequest } from '../middleware/auth.js';
 import { prisma } from '../lib/prisma.js';
 import { generateInterviewResponse, evaluateInterview, type InterviewMessageInput } from '../lib/llm.js';
+import { getCompanyInterviewIntel } from '../mcp/mcpClient.js';
+import { searchRelevantResumeContext } from '../lib/embeddings.js';
 
 const router = Router();
 
@@ -14,19 +16,38 @@ router.post('/setup', authenticateToken, async (req: AuthenticatedRequest, res) 
 
         const { company, role, difficulty, type, resumeId } = req.body;
 
+        // If a specific resumeId wasn't passed, automatically default to the user's most recently uploaded resume
+        let targetResumeId = resumeId || null;
+        if (!targetResumeId) {
+            const latestResume = await prisma.resume.findFirst({
+                where: { userId },
+                orderBy: { uploadedAt: 'desc' }
+            });
+            targetResumeId = latestResume?.id || null;
+        }
+
+        // Fetch real-world company questions & interview intel via MCP
+        let companyIntel = null;
+        try {
+            companyIntel = await getCompanyInterviewIntel(company, role, type, difficulty);
+        } catch (mcpErr) {
+            console.warn('MCP Company Intel retrieval warning:', mcpErr);
+        }
+
         const session = await prisma.interviewSession.create({
             data: {
                 userId,
-                resumeId: resumeId || null,
+                resumeId: targetResumeId,
                 company,
                 role,
                 difficulty,
                 type,
                 status: 'ongoing',
+                companyIntel: companyIntel as any,
             },
         });
 
-        const greeting = `Welcome to your interview at ${company} for the ${role} position! Are you ready to begin?`;
+        const greeting = `Welcome to your ${type} interview for the ${role} position at ${company}! I'll be your interviewer today. Are you ready to begin?`;
         await prisma.interviewMessage.create({
             data: {
                 sessionId: session.id,
@@ -101,15 +122,31 @@ router.post('/:id/message', authenticateToken, async (req: AuthenticatedRequest,
                 parts: [{ text: 'Hello, I am ready for the interview.' }]
             });
         }
-        // Get AI response
-        const aiReply = await generateInterviewResponse(
-            session.company, 
-            session.role, 
-            session.difficulty, 
-            session.type, 
+        // Retrieve relevant resume context via LangChain pgvector embeddings
+        let resumeContext = '';
+        if (session.resumeId) {
+            try {
+                const queryText = `${session.role} ${session.type} ${content}`;
+                const relevantChunks = await searchRelevantResumeContext(session.resumeId, queryText, 3);
+                if (relevantChunks.length > 0) {
+                    resumeContext = relevantChunks.map(c => `- ${c.chunkText}`).join('\n\n');
+                }
+            } catch (embedErr) {
+                console.warn('Resume similarity search warning:', embedErr);
+            }
+        }
+
+        // Get AI response incorporating MCP company questions and LangChain resume context
+        const aiReply = await generateInterviewResponse({
+            company: session.company, 
+            role: session.role, 
+            difficulty: session.difficulty, 
+            type: session.type, 
             history, 
-            content
-        );
+            userMessage: content,
+            resumeContext,
+            companyIntel: session.companyIntel as any
+        });
         // Save AI response
         const newMsg = await prisma.interviewMessage.create({
             data: { sessionId, role: 'model', content: aiReply }

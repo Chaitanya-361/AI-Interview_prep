@@ -59,11 +59,12 @@ model Resume {
 }
 
 model ResumeChunk {
-  id          String   @id @default(uuid())
-  resumeId    String   @map("resume_id")
-  resume      Resume   @relation(fields: [resumeId], references: [id], onDelete: Cascade)
-  chunkText   String   @map("chunk_text") @db.Text
-  contentHash String?  @map("content_hash")
+  id          String                    @id @default(uuid())
+  resumeId    String                    @map("resume_id")
+  resume      Resume                    @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+  chunkText   String                    @map("chunk_text") @db.Text
+  contentHash String?                   @map("content_hash")
+  embedding   Unsupported("vector(768)")?
 
   @@index([resumeId])
   @@map("resume_chunks")
@@ -85,21 +86,22 @@ model ResumeAnalysis {
 }
 
 model InterviewSession {
-  id          String   @id @default(uuid())
-  userId      String   @map("user_id")
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  resumeId    String?  @map("resume_id")
-  resume      Resume?  @relation(fields: [resumeId], references: [id], onDelete: SetNull)
-  company     String
-  role        String
-  difficulty  String
-  type        String
-  status      String   @default("ongoing") // ongoing, completed
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  id           String              @id @default(uuid())
+  userId       String              @map("user_id")
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resumeId     String?             @map("resume_id")
+  resume       Resume?             @relation(fields: [resumeId], references: [id], onDelete: SetNull)
+  company      String
+  role         String
+  difficulty   String
+  type         String
+  status       String              @default("ongoing") // ongoing, completed
+  companyIntel Json?               @map("company_intel")
+  createdAt    DateTime            @default(now()) @map("created_at")
+  updatedAt    DateTime            @updatedAt @map("updated_at")
 
-  messages    InterviewMessage[]
-  scorecard   InterviewScorecard?
+  messages     InterviewMessage[]
+  scorecard    InterviewScorecard?
 
   @@index([userId])
   @@map("interview_sessions")

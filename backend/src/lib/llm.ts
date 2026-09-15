@@ -97,25 +97,65 @@ export const generateCoverLetter = async (resumeText: string, jobDescription: st
     throw new Error('Unsupported LLM provider');
 }
 
+import type { CompanyInterviewIntel } from '../mcp/mcpSearchServer.js';
+
 export interface InterviewMessageInput {
     role: 'user' | 'model'; // 'model' is what Gemini calls the AI assistant
     parts: { text: string }[];
 }
 
-export const generateInterviewResponse = async (
-    company: string,
-    role: string,
-    difficulty: string,
-    type: string,
-    history: InterviewMessageInput[],
-    userMessage: string
-): Promise<string> => {
+export interface InterviewResponseParams {
+    company: string;
+    role: string;
+    difficulty: string;
+    type: string;
+    history: InterviewMessageInput[];
+    userMessage: string;
+    resumeContext?: string;
+    companyIntel?: CompanyInterviewIntel | null;
+}
+
+export const generateInterviewResponse = async ({
+    company,
+    role,
+    difficulty,
+    type,
+    history,
+    userMessage,
+    resumeContext,
+    companyIntel
+}: InterviewResponseParams): Promise<string> => {
     const ai = getGeminiClient();
+
+    let systemInstruction = `You are an expert interviewer at ${company} conducting a ${type} interview for a candidate applying for the ${role} position (Difficulty: ${difficulty}).
+    
+Rules:
+1. Ask ONE single focused question at a time. Never dump multiple questions together.
+2. Stay strictly in character as an interviewer at ${company}.
+3. Acknowledge and briefly critique the candidate's previous response before moving to the next question or probing deeper.
+4. Keep responses concise, direct, and conversational.`;
+
+    if (companyIntel) {
+        systemInstruction += `\n\n--- REAL-WORLD ${company.toUpperCase()} INTERVIEW INTELLIGENCE (Retrieved via MCP Live Search) ---
+Interview Style & Bar: ${companyIntel.interviewStyle}
+Company Cultural Notes: ${companyIntel.companyCultureNotes}
+Core Technical Focus: ${companyIntel.coreFocusAreas.join('; ')}
+Verified Questions from Candidates:
+${companyIntel.recentQuestions.slice(0, 4).map(q => `- ${q}`).join('\n')}
+
+Instructions: Incorporate the authentic ${company} interview bar and prioritize the core focus areas and question archetypes above.`;
+    }
+
+    if (resumeContext && resumeContext.trim().length > 0) {
+        systemInstruction += `\n\n--- CANDIDATE'S VERIFIED RESUME PROJECTS & TECH (Retrieved via LangChain Embeddings) ---
+${resumeContext}
+
+Instructions: Directly challenge the candidate on the real-world technologies, architecture choices, and metrics from their resume shown above. Ask how they would apply their past experience to problems at ${company}.`;
+    }
+
     const model = ai.getGenerativeModel({
         model: 'gemini-3.6-flash',
-        systemInstruction: `You are an expert technical interviewer at ${company} interviewing a candidate for a ${role} position. 
-        The interview type is ${type} and the difficulty is ${difficulty}. 
-        Ask one question at a time. Do not break character. Give brief, realistic feedback on their previous answer if applicable, then ask the next question. Keep your responses concise and conversational.`
+        systemInstruction
     });
 
     const chat = model.startChat({

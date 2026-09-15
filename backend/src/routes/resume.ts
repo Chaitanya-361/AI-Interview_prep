@@ -8,6 +8,7 @@ import { extractTextFromFile } from '../lib/parsing.js';
 import { prisma } from '../lib/prisma.js';
 import { chunkText } from '../lib/chunking.js';
 import { analyzeResumeText } from '../lib/llm.js';
+import { embedAndStoreResumeChunks } from '../lib/embeddings.js';
 
 const router = Router();
 
@@ -42,6 +43,45 @@ const upload = multer ({
             cb(new Error('RESUME_UPLOAD_TYPE: Invalid file type. Please upload a PDF or DOCX file.'));
         }
     },
+});
+
+// List all user's uploaded resumes
+router.get('/', authenticateToken, async (req: AuthenticatedRequest, res) => {
+    try {
+        const userId = req.user?.id;
+        if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+
+        const resumes = await prisma.resume.findMany({
+            where: { userId },
+            orderBy: { uploadedAt: 'desc' },
+            include: {
+                analyses: {
+                    select: { atsScore: true },
+                    orderBy: { createdAt: 'desc' },
+                    take: 1
+                }
+            }
+        });
+
+        const formatted = resumes.map(r => {
+            const parts = r.fileUrl ? r.fileUrl.split('/') : [];
+            const rawFileName = parts[parts.length - 1] || 'Resume';
+            const fileName = rawFileName.includes('_') ? rawFileName.split('_').slice(2).join('_') || rawFileName : rawFileName;
+
+            return {
+                id: r.id,
+                fileUrl: r.fileUrl,
+                fileName,
+                uploadedAt: r.uploadedAt,
+                atsScore: r.analyses[0]?.atsScore || null,
+            };
+        });
+
+        res.json({ resumes: formatted });
+    } catch (error: any) {
+        console.error('Fetch resumes error:', error);
+        res.status(500).json({ error: error.message || 'Failed to fetch resumes' });
+    }
 });
 
 router.post('/upload', authenticateToken, upload.single('resume'), async (req: AuthenticatedRequest, res) => {
@@ -126,20 +166,22 @@ router.post('/:id/analyze', authenticateToken, async (req: AuthenticatedRequest,
         
         const textChunks = chunkText(resume.rawText, 500, 50);
 
-        // clear old chunks if re-analyzing
-        await prisma.resumeChunk.deleteMany({
-            where: {
-                resumeId: resume.id,
+        if (textChunks.length > 0) {
+            try {
+                await embedAndStoreResumeChunks(resume.id, textChunks);
+            } catch (embedErr) {
+                console.warn('Embedding generation error, falling back to raw chunks:', embedErr);
+                // clear old chunks if re-analyzing
+                await prisma.resumeChunk.deleteMany({
+                    where: { resumeId: resume.id }
+                });
+                await prisma.resumeChunk.createMany({
+                    data: textChunks.map((chunk) => ({
+                        resumeId: resume.id,
+                        chunkText: chunk.text,
+                    })),
+                });
             }
-        });
-
-        if(textChunks.length > 0) {
-            await prisma.resumeChunk.createMany({
-                data: textChunks.map((chunk) => ({
-                    resumeId: resume.id,
-                    chunkText: chunk.text,
-                })),
-            });
         }
 
         const aiAnalysis = await analyzeResumeText(resume.rawText);
