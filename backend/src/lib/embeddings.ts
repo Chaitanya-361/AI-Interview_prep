@@ -1,5 +1,6 @@
 import { GoogleGenerativeAIEmbeddings } from '@langchain/google-genai';
 import { prisma } from './prisma.js';
+import { chunkText } from './chunking.js';
 
 let embeddingModelInstance: GoogleGenerativeAIEmbeddings | null = null;
 
@@ -103,6 +104,29 @@ export const searchRelevantResumeContext = async (
 
     try {
         await ensureVectorColumn();
+
+        // Check if this resume has any vector embeddings (e.g. if it was uploaded before LangChain was added)
+        try {
+            const countRows = await prisma.$queryRawUnsafe<Array<{ count: string | number }>>(
+                `SELECT COUNT(*) as count FROM "resume_chunks" WHERE "resume_id" = $1 AND "embedding" IS NOT NULL`,
+                resumeId
+            );
+            const count = Number(countRows[0]?.count || 0);
+
+            if (count === 0) {
+                // Automatically generate and store embeddings for this older resume on the fly!
+                const resume = await prisma.resume.findUnique({ where: { id: resumeId } });
+                if (resume?.rawText) {
+                    const textChunks = chunkText(resume.rawText, 500, 50);
+                    if (textChunks.length > 0) {
+                        await embedAndStoreResumeChunks(resumeId, textChunks);
+                    }
+                }
+            }
+        } catch (backfillErr) {
+            console.warn('Embedding backfill warning for older resume:', backfillErr);
+        }
+
         const model = getEmbeddingModel();
 
         // Generate query embedding via LangChain

@@ -3,7 +3,7 @@ import { authenticateToken, type AuthenticatedRequest } from '../middleware/auth
 import { prisma } from '../lib/prisma.js';
 import { generateInterviewResponse, evaluateInterview, type InterviewMessageInput } from '../lib/llm.js';
 import { getCompanyInterviewIntel } from '../mcp/mcpClient.js';
-import { searchRelevantResumeContext } from '../lib/embeddings.js';
+import { searchRelevantResumeContext, ensureVectorColumn } from '../lib/embeddings.js';
 
 const router = Router();
 
@@ -33,6 +33,9 @@ router.post('/setup', authenticateToken, async (req: AuthenticatedRequest, res) 
         } catch (mcpErr) {
             console.warn('MCP Company Intel retrieval warning:', mcpErr);
         }
+
+        // Ensure database columns exist (e.g. company_intel, pgvector) before inserting
+        await ensureVectorColumn();
 
         const session = await prisma.interviewSession.create({
             data: {

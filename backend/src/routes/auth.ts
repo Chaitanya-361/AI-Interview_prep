@@ -7,24 +7,28 @@ const router = Router();
 
 router.post('/register', async (req, res) => {
     try{
-        const {email, password, name} = req.body;
+        const { email, password, name } = req.body;
 
-        if(!email || !password || !name) {
-            return res.status(400).json({error: 'Email, name, password are required'});
+        if (!email || !password || !name || typeof email !== 'string' || typeof password !== 'string') {
+            return res.status(400).json({ error: 'Email, name, password are required' });
         }
 
-        const existingUser = await prisma.user.findUnique({where: {email}});
+        const normalizedEmail = email.trim().toLowerCase();
 
-        if(existingUser){
-            return res.status(400).json({error: 'User with this email already exists'});
+        const existingUser = await prisma.user.findUnique({
+            where: { email: normalizedEmail }
+        });
+
+        if (existingUser) {
+            return res.status(400).json({ error: 'User with this email already exists' });
         }
 
         const passwordHash = await argon2.hash(password);
 
         const user = await prisma.user.create({
             data: {
-                email,
-                name,
+                email: normalizedEmail,
+                name: typeof name === 'string' ? name.trim() : name,
                 passwordHash
             }
         });
@@ -47,21 +51,30 @@ router.post('/register', async (req, res) => {
             accessToken,
         });
 
-    }catch(error: any){
-        console.log('Registration Error:', error);
-        return res.status(500).json({error: error.message || 'Internal server error'});
+    } catch(error: any) {
+        console.error('Registration Error:', error);
+        if (error?.code === 'ECONNREFUSED' || error?.message?.includes('ECONNREFUSED')) {
+            return res.status(503).json({
+                error: 'Database connection failed. Please ensure PostgreSQL (Docker container) is running on port 5432.'
+            });
+        }
+        return res.status(500).json({ error: error.message || 'Internal server error' });
     }
 });
 
 router.post('/login', async (req, res) => {
     try{
-        const {email, password} = req.body;
+        const { email, password } = req.body;
 
-        if (!email || !password) {
+        if (!email || !password || typeof email !== 'string' || typeof password !== 'string') {
             return res.status(400).json({ error: 'Email and password are required' });
         }
 
-        const user = await prisma.user.findUnique({where: {email}});
+        const normalizedEmail = email.trim().toLowerCase();
+
+        const user = await prisma.user.findUnique({
+            where: { email: normalizedEmail }
+        });
 
         if (!user || !user.passwordHash) {
             return res.status(401).json({ error: 'Invalid credentials' });
@@ -91,9 +104,14 @@ router.post('/login', async (req, res) => {
             accessToken,
         });
 
-    }catch(error: any){
-        console.log('Registration Error:', error);
-        return res.status(500).json({error: error.message || 'Internal server error'});
+    } catch(error: any) {
+        console.error('Login Error:', error);
+        if (error?.code === 'ECONNREFUSED' || error?.message?.includes('ECONNREFUSED')) {
+            return res.status(503).json({
+                error: 'Database connection failed. Please ensure PostgreSQL (Docker container) is running on port 5432.'
+            });
+        }
+        return res.status(500).json({ error: error.message || 'Internal server error' });
     }
 });
 

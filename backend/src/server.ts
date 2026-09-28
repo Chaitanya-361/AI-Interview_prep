@@ -44,6 +44,13 @@ app.get('/api/health', (req, res) => {
     });
 });
 
-app.listen(PORT, () => {
-    console.log('Server is running on port' + PORT);
+import { ensureVectorColumn } from './lib/embeddings.js';
+
+app.listen(PORT, async () => {
+    console.log('Server is running on port ' + PORT);
+    try {
+        await ensureVectorColumn();
+    } catch (err) {
+        console.error('Failed to initialize database extensions/columns on startup:', err);
+    }
 });
