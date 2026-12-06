@@ -20,10 +20,22 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}) {
         headers,
     });
 
-    const data = await response.json();
+    const rawText = await response.text();
+    let data: any = null;
+    if (rawText) {
+        try {
+            data = JSON.parse(rawText);
+        } catch {
+            // Non-JSON response (e.g., nginx HTML error page on 502/504)
+        }
+    }
 
-    if(!response.ok) {
-        throw new Error(data.error || 'API Request Failed');
+    if (!response.ok) {
+        throw new Error(data?.error || `Request failed (${response.status} ${response.statusText || 'Error'})`);
+    }
+
+    if (data === null) {
+        throw new Error('Server returned an unexpected non-JSON response');
     }
 
     return data;

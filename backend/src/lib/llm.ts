@@ -75,7 +75,7 @@ export const getChatModel = (options: ChatModelOptions = {}): ChatGoogleGenerati
         throw new Error('GEMINI_API_KEY is not configured for LangChain LLM');
     }
 
-    const modelName = options.modelName || process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+    const modelName = options.modelName || process.env.GEMINI_MODEL || 'gemini-3.5-flash';
 
     return new ChatGoogleGenerativeAI({
         model: modelName,
