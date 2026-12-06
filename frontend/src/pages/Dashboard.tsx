@@ -1,7 +1,14 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../lib/api';
+
+interface UploadedResume {
+    id: string;
+    fileName: string;
+    uploadedAt: string;
+    atsScore: number | null;
+}
 
 export default function Dashboard() {
     const navigate = useNavigate();
@@ -10,6 +17,38 @@ export default function Dashboard() {
     const [file, setFile] = useState<File | null>(null);
     const [isUploading, setIsUploading] = useState(false);
     const [error, setError] = useState('');
+    const [resumes, setResumes] = useState<UploadedResume[]>([]);
+    const [loadingResumes, setLoadingResumes] = useState(true);
+    const [deletingId, setDeletingId] = useState<string | null>(null);
+
+    useEffect(() => {
+        const fetchResumes = async () => {
+            try {
+                const data = await apiFetch('resume');
+                setResumes(data?.resumes || []);
+            } catch (err) {
+                console.error('Failed to fetch resumes:', err);
+            } finally {
+                setLoadingResumes(false);
+            }
+        };
+        fetchResumes();
+    }, []);
+
+    const handleDeleteResume = async (id: string) => {
+        if (!confirm('Are you sure you want to delete this uploaded resume? This will also remove any analyses for it.')) {
+            return;
+        }
+        try {
+            setDeletingId(id);
+            await apiFetch(`resume/${id}`, { method: 'DELETE' });
+            setResumes(prev => prev.filter(r => r.id !== id));
+        } catch (err: any) {
+            setError(err.message || 'Failed to delete resume');
+        } finally {
+            setDeletingId(null);
+        }
+    };
 
     const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         if (e.target.files && e.target.files.length > 0) {
@@ -119,6 +158,48 @@ export default function Dashboard() {
                     ) : 'Analyze My Resume'}
                 </button>
             </div>
+
+            {/* Uploaded Resumes List */}
+            {!loadingResumes && resumes.length > 0 && (
+                <div className="w-full max-w-xl mt-8 bg-white border border-gray-100 p-6 rounded-3xl shadow-sm">
+                    <h3 className="text-lg font-bold text-gray-800 mb-4">Your Uploaded Resumes</h3>
+                    <div className="space-y-3">
+                        {resumes.map((r) => (
+                            <div
+                                key={r.id}
+                                className="flex items-center justify-between gap-3 bg-gray-50 border border-gray-200 rounded-xl px-4 py-3"
+                            >
+                                <div className="min-w-0 flex-1">
+                                    <p className="text-sm font-bold text-gray-900 truncate">{r.fileName}</p>
+                                    <p className="text-xs text-gray-500">
+                                        Uploaded {new Date(r.uploadedAt).toLocaleDateString()}
+                                        {r.atsScore !== null ? ` • ATS: ${r.atsScore}/100` : ' • Not analyzed'}
+                                    </p>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                    <Link
+                                        to={`/analysis/${r.id}`}
+                                        className="px-3 py-1.5 text-xs font-semibold bg-white border border-gray-200 hover:border-gray-900 text-gray-700 hover:text-gray-900 rounded-lg transition-colors"
+                                    >
+                                        {r.atsScore !== null ? 'View Analysis' : 'Analyze'}
+                                    </Link>
+                                    <button
+                                        type="button"
+                                        onClick={() => handleDeleteResume(r.id)}
+                                        disabled={deletingId === r.id}
+                                        className="bg-white border border-gray-200 hover:bg-red-50 text-gray-400 hover:text-red-500 hover:border-red-200 p-1.5 rounded-lg transition-colors disabled:opacity-50"
+                                        title="Delete Uploaded Resume"
+                                    >
+                                        <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

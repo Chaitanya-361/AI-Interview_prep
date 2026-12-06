@@ -207,6 +207,28 @@ router.post('/:id/analyze', authenticateToken, async (req: AuthenticatedRequest,
     }
 });
 
+// Delete a single resume analysis without deleting the uploaded resume
+router.delete('/analysis/:analysisId', authenticateToken, async (req: AuthenticatedRequest, res) => {
+    try {
+        const analysisId = req.params.analysisId as string;
+        const userId = req.user?.id;
+        if (!analysisId || !userId) return res.status(400).json({ error: 'Valid ID required' });
+
+        const analysis = await prisma.resumeAnalysis.findUnique({
+            where: { id: analysisId },
+            include: { resume: { select: { userId: true } } },
+        });
+        if (!analysis) return res.status(404).json({ error: 'Resume analysis not found' });
+        if (analysis.resume.userId !== userId) return res.status(403).json({ error: 'Forbidden' });
+
+        await prisma.resumeAnalysis.delete({ where: { id: analysisId } });
+        res.json({ success: true });
+    } catch (error: any) {
+        console.error(error);
+        res.status(500).json({ error: 'Failed to delete resume analysis' });
+    }
+});
+
 // Delete a resume and its analysis
 router.delete('/:id', authenticateToken, async (req: AuthenticatedRequest, res) => {
     try {
@@ -219,6 +241,12 @@ router.delete('/:id', authenticateToken, async (req: AuthenticatedRequest, res) 
         if (resume.userId !== userId) return res.status(403).json({ error: 'Forbidden' });
 
         await prisma.resume.delete({ where: { id: resumeId } });
+
+        if (resume.fileUrl) {
+            const filePath = path.join(uploadDir, path.basename(resume.fileUrl));
+            fs.promises.unlink(filePath).catch(() => {});
+        }
+
         res.json({ success: true });
     } catch (error: any) {
         console.error(error);
