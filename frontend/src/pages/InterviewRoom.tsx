@@ -22,6 +22,7 @@ export default function InterviewRoom() {
   const [loading, setLoading] = useState(true);
   const [isAiTyping, setIsAiTyping] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [sendError, setSendError] = useState('');
   
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const recognitionRef = useRef<any>(null);
@@ -100,6 +101,7 @@ export default function InterviewRoom() {
     if (isListening) toggleListen();
 
     const userMessage = input.trim();
+    setSendError('');
     setInput('');
     setMessages(prev => [...prev, { id: 'temp', role: 'user', content: userMessage }]);
     setIsAiTyping(true);
@@ -110,9 +112,11 @@ export default function InterviewRoom() {
         const withoutTemp = prev.filter(m => m.id !== 'temp');
         return Array.isArray(res) ? [...withoutTemp, ...res] : [...withoutTemp, res];
       });
-    } catch (error) {
+    } catch (error: any) {
       console.error(error);
-      alert('Failed to send message');
+      setMessages(prev => prev.filter(m => m.id !== 'temp'));
+      setInput(userMessage);
+      setSendError(error?.message || 'Failed to send message. Please try again.');
     } finally {
       setIsAiTyping(false);
     }
@@ -230,6 +234,18 @@ export default function InterviewRoom() {
 
       {/* Input Area */}
       <div className="bg-white p-4 border-t border-gray-200">
+        {sendError && (
+          <div className="mb-3 flex items-center justify-between gap-2 bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-xl text-xs font-medium">
+            <span>{sendError}</span>
+            <button
+              type="button"
+              onClick={() => setSendError('')}
+              className="text-red-500 hover:text-red-700 font-bold px-1"
+            >
+              ✕
+            </button>
+          </div>
+        )}
         <form onSubmit={sendMessage} className="flex items-end gap-3">
           <button
             type="button"

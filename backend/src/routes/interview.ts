@@ -86,27 +86,29 @@ router.get('/:id', authenticateToken, async (req: AuthenticatedRequest, res) => 
 router.post('/:id/message', authenticateToken, async (req: AuthenticatedRequest, res) => {
     try {
         const sessionId = req.params.id;
-        const { content } = req.body;
-        
+        const userId = req.user?.id;
+        const rawContent = req.body?.content;
+        const content = typeof rawContent === 'string' ? rawContent.trim() : '';
+
+        if (!userId) return res.status(401).json({ error: 'Unauthorized' });
         if (!sessionId || typeof sessionId !== 'string') return res.status(400).json({ error: 'Valid ID required' });
+        if (!content) return res.status(400).json({ error: 'Message content is required' });
 
         const session = await prisma.interviewSession.findUnique({
             where: { id: sessionId },
             include: { messages: { orderBy: { createdAt: 'asc' } } }
         });
         if (!session) return res.status(404).json({ error: 'Session not found' });
+        if (session.userId !== userId) return res.status(403).json({ error: 'Forbidden' });
         if (session.status === 'completed') return res.status(400).json({ error: 'Interview is already over' });
-        // Save the user's message
-        const userMsg = await prisma.interviewMessage.create({
-            data: { sessionId, role: 'user', content }
-        });
+
         // Format history for Gemini
         const rawHistory: InterviewMessageInput[] = session.messages.map(msg => ({
             role: msg.role === 'model' ? 'model' : 'user',
             parts: [{ text: msg.content }]
         }));
 
-        // Collapse consecutive messages of the same role (prevents API crashes if DB gets corrupted with double user messages)
+        // Collapse consecutive messages of the same role (prevents API crashes if DB has consecutive messages)
         const history: InterviewMessageInput[] = [];
         for (const msg of rawHistory) {
             const lastMsg = history[history.length - 1];
@@ -139,7 +141,7 @@ router.post('/:id/message', authenticateToken, async (req: AuthenticatedRequest,
             }
         }
 
-        // Get AI response incorporating MCP company questions and LangChain resume context
+        // Get AI response BEFORE saving messages so failed attempts don't pollute DB history
         const aiReply = await generateInterviewResponse({
             company: session.company, 
             role: session.role, 
@@ -150,15 +152,22 @@ router.post('/:id/message', authenticateToken, async (req: AuthenticatedRequest,
             resumeContext,
             companyIntel: session.companyIntel as any
         });
-        // Save AI response
-        const newMsg = await prisma.interviewMessage.create({
-            data: { sessionId, role: 'model', content: aiReply }
-        });
+
+        // Save both user message and AI reply atomically once AI generation succeeds
+        const [userMsg, newMsg] = await prisma.$transaction([
+            prisma.interviewMessage.create({
+                data: { sessionId, role: 'user', content }
+            }),
+            prisma.interviewMessage.create({
+                data: { sessionId, role: 'model', content: aiReply }
+            }),
+        ]);
+
         // Return both messages so frontend can update its state properly
         res.json([userMsg, newMsg]);
     } catch (error: any) {
         console.error("Message error: ", error);
-        res.status(500).json({ error: error.message });
+        res.status(500).json({ error: error?.message || 'Failed to generate interview response' });
     }
 });
 // 4. End the interview and generate scorecard

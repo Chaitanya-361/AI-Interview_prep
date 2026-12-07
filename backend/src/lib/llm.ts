@@ -227,12 +227,17 @@ Rules:
 4. Keep responses concise, direct, and conversational.`;
 
     if (companyIntel) {
+        const focusAreas = Array.isArray(companyIntel.coreFocusAreas) ? companyIntel.coreFocusAreas.join('; ') : '';
+        const recentQs = Array.isArray(companyIntel.recentQuestions)
+            ? companyIntel.recentQuestions.slice(0, 4).map(q => `- ${q}`).join('\n')
+            : '';
+
         systemInstruction += `\n\n--- REAL-WORLD ${company.toUpperCase()} INTERVIEW INTELLIGENCE (Retrieved via MCP Live Search) ---
-Interview Style & Bar: ${companyIntel.interviewStyle}
-Company Cultural Notes: ${companyIntel.companyCultureNotes}
-Core Technical Focus: ${companyIntel.coreFocusAreas.join('; ')}
+Interview Style & Bar: ${companyIntel.interviewStyle || ''}
+Company Cultural Notes: ${companyIntel.companyCultureNotes || ''}
+Core Technical Focus: ${focusAreas}
 Verified Questions from Candidates:
-${companyIntel.recentQuestions.slice(0, 4).map(q => `- ${q}`).join('\n')}
+${recentQs}
 
 Instructions: Incorporate the authentic ${company} interview bar and prioritize the core focus areas and question archetypes above.`;
     }
@@ -264,13 +269,34 @@ Instructions: Directly challenge the candidate on the real-world technologies, a
     ]);
 
     const chain = prompt.pipe(model).pipe(new StringOutputParser());
-    const reply = await chain.invoke({
-        systemInstruction,
-        chat_history: langChainMessages,
-        userMessage,
-    });
 
-    return reply.trim();
+    const maxAttempts = 3;
+    let lastError: any;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+            const reply = await chain.invoke({
+                systemInstruction,
+                chat_history: langChainMessages,
+                userMessage,
+            });
+            const trimmed = (reply || '').trim();
+            if (!trimmed) {
+                throw new Error('Model returned an empty response');
+            }
+            return trimmed;
+        } catch (err: any) {
+            lastError = err;
+            const msg = String(err?.message || err);
+            const isTransient = /429|503|500|overloaded|rate|timeout|ECONNRESET|fetch failed|empty response/i.test(msg);
+            if (!isTransient || attempt === maxAttempts) {
+                throw err;
+            }
+            const delayMs = 1000 * attempt;
+            await new Promise(resolve => setTimeout(resolve, delayMs));
+        }
+    }
+
+    throw lastError;
 };
 
 // ==========================================
